@@ -98,15 +98,15 @@
     return lista;
   }
   function acharPessoa(nome) {
-    const n = (nome || '').trim().toLowerCase();
-    return todasPessoas().find((p) => p.nome.toLowerCase() === n);
+    const n = semAc(nome);
+    return n ? todasPessoas().find((p) => semAc(p.nome) === n) : null;
   }
   /* ---------- Grau na data da sessão (aba "Graus e datas") ---------- */
   const ORDEM_GRAU = ['AM', 'CM', 'MM', 'MI'];
   const DATAS_GRAU = [['iniciacao', 'Iniciação', 0], ['passagem', 'Passagem a C∴M∴ (GLMERGS: Elevação)', 1], ['elevacao', 'Elevação a M∴M∴ (GLMERGS: Exaltação)', 2], ['instalacao', 'Instalação (M∴I∴)', 3]];
   function irmaoDoCadastro(nome) {
-    const n = (nome || '').trim().toLowerCase();
-    return n ? S.db.irmaos.find((i) => (i.nome || '').trim().toLowerCase() === n) : null;
+    const n = semAc(nome);
+    return n ? S.db.irmaos.find((i) => semAc(i.nome) === n) : null;
   }
   /* Usa as datas registradas; sem datas, vale o grau atual do cadastro */
   function grauNaData(irmao, data) {
@@ -184,8 +184,66 @@
     atualizarListasVisitantes();
     dv.replaceChildren(...S.db.visitantes.filter((v) => v.nome).slice().sort(ALFA).map((v) => h('option', { value: v.nome }, [rotuloGrau(v.grau), v.loja, v.potencia].filter(Boolean).join(' · '))));
   }
+  /* ---------- Sugestões próprias (no lugar da lista nativa do navegador) ----------
+     Funciona igual no Chrome, Firefox, Safari e celular, e ignora acentos: "jose" acha "José". */
+  const SUG = { el: null, inp: null, itens: [], ativo: -1 };
+  function caixaSug() {
+    if (!SUG.el) {
+      SUG.el = h('ul', { class: 'sugestoes', role: 'listbox', hidden: '' });
+      SUG.el.addEventListener('mousedown', (e) => e.preventDefault());
+      document.body.append(SUG.el);
+    }
+    return SUG.el;
+  }
+  function fecharSug() { if (SUG.el) SUG.el.hidden = true; SUG.inp = null; SUG.ativo = -1; }
+  function prepararSugestoes(raiz) {
+    (raiz || document).querySelectorAll('input[list]').forEach((el) => {
+      el.dataset.lista = el.getAttribute('list'); el.removeAttribute('list'); el.setAttribute('autocomplete', 'off');
+    });
+  }
+  function abrirSug(inp) {
+    const dl = document.getElementById(inp.dataset.lista); if (!dl) return;
+    const q = semAc(inp.value), partes = q ? q.split(' ') : [];
+    const todos = Array.from(dl.options).map((o) => ({ valor: o.value, rotulo: o.label && o.label !== o.value ? o.label : (o.textContent || '') }));
+    let itens = todos.map((o) => ({ o, k: semAc(o.valor) })).filter((x) => partes.every((p) => x.k.includes(p)));
+    itens.sort((a, b) => (!a.k.startsWith(q)) - (!b.k.startsWith(q)) || (!a.k.split(' ').some((w) => w.startsWith(partes[0] || ''))) - (!b.k.split(' ').some((w) => w.startsWith(partes[0] || ''))));
+    itens = itens.map((x) => x.o).slice(0, 60);
+    if (!itens.length || (itens.length === 1 && semAc(itens[0].valor) === q)) { fecharSug(); return; }
+    const caixa = caixaSug();
+    SUG.inp = inp; SUG.itens = itens; SUG.ativo = -1;
+    caixa.replaceChildren(...itens.map((o, k) => h('li', { role: 'option', class: k % 2 ? 'listra-b' : 'listra-a', onclick: () => escolherSug(k) }, h('span', { class: 'sug-valor' }, o.valor), o.rotulo ? h('span', { class: 'sug-rotulo' }, o.rotulo) : null)));
+    const r = inp.getBoundingClientRect();
+    caixa.style.left = (r.left + window.scrollX) + 'px'; caixa.style.top = (r.bottom + window.scrollY + 2) + 'px'; caixa.style.width = Math.max(r.width, 260) + 'px';
+    caixa.hidden = false;
+  }
+  function escolherSug(k) {
+    const inp = SUG.inp, o = SUG.itens[k]; if (!inp || !o) return;
+    inp.value = o.valor; fecharSug();
+    inp.dispatchEvent(new Event('input', { bubbles: true }));
+    inp.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  function moverSug(d) {
+    if (!SUG.el || SUG.el.hidden) return false;
+    const n = SUG.itens.length; SUG.ativo = (SUG.ativo + d + n) % n;
+    Array.from(SUG.el.children).forEach((li, k) => li.classList.toggle('ativo', k === SUG.ativo));
+    const li = SUG.el.children[SUG.ativo]; if (li) li.scrollIntoView({ block: 'nearest' });
+    return true;
+  }
+  document.addEventListener('focusin', (e) => { const t = e.target; if (t.matches && t.matches('input[list]')) prepararSugestoes(t.parentNode); });
+  document.addEventListener('input', (e) => { const t = e.target; if (t.dataset && t.dataset.lista && t.isConnected) abrirSug(t); });
+  document.addEventListener('click', (e) => { const t = e.target; if (t.dataset && t.dataset.lista) abrirSug(t); else if (!SUG.el || !SUG.el.contains(t)) fecharSug(); });
+  document.addEventListener('focusout', (e) => { if (e.target === SUG.inp) setTimeout(() => { if (document.activeElement !== SUG.inp) fecharSug(); }, 150); });
+  document.addEventListener('keydown', (e) => {
+    const t = e.target; if (!t.dataset || !t.dataset.lista) return;
+    if (e.key === 'ArrowDown') { if (!moverSug(1)) abrirSug(t); e.preventDefault(); }
+    else if (e.key === 'ArrowUp') { if (moverSug(-1)) e.preventDefault(); }
+    else if (e.key === 'Enter' && SUG.el && !SUG.el.hidden && SUG.ativo >= 0) { e.preventDefault(); escolherSug(SUG.ativo); }
+    else if (e.key === 'Escape' || e.key === 'Tab') fecharSug();
+  });
+  window.addEventListener('resize', fecharSug);
+
   /* ---------- Visitantes: máscaras, lojas, CIM e histórico de visitas ---------- */
-  const semAc = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  function semAc(t) { return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim(); }
   const soDigitos = (t) => String(t || '').replace(/\D/g, '');
   function mascaraTelefone(t) {
     let d = soDigitos(t);
@@ -272,8 +330,8 @@
     return ordinal(n) + ' visita em ' + ano + (ant.length ? ' (antes: ' + ant.map((x) => ddmm(x.data)).join(', ') + ')' : '');
   }
   function visitanteDoCadastro(nome) {
-    const n = (nome || '').trim().toLowerCase();
-    return n ? S.db.visitantes.find((v) => (v.nome || '').trim().toLowerCase() === n) : null;
+    const n = semAc(nome);
+    return n ? S.db.visitantes.find((v) => semAc(v.nome) === n) : null;
   }
 
   /* Pessoa = { nome, grau } com nome sugerido do cadastro */
@@ -311,13 +369,13 @@
   }
   function listaPessoas(arr, rotulo, textoBotao) {
     if (!arr.length) arr.push({ nome: '', grau: '' });
-    return campo(rotulo, h('div', { class: 'pilha' },
+    return campo(rotulo, h('div', { class: 'pilha zebra' },
       arr.map((_, i) => pessoaCampo(arr, i, null, { remover: arr.length > 1 ? () => { arr.splice(i, 1); salvarSessaoDepois(); render(); } : null })),
       h('button', { type: 'button', class: 'link', onclick: () => { arr.push({ nome: '', grau: '' }); render(); } }, '+ ' + (textoBotao || 'outro Irmão'))));
   }
   function listaCandidatos(arr, rotulo, comResultado) {
     if (!arr.length) arr.push({ nome: '', resultado: 'aprovado' });
-    return campo(rotulo, h('div', { class: 'pilha' },
+    return campo(rotulo, h('div', { class: 'pilha zebra' },
       arr.map((c, i) => h('div', { class: 'pessoa' },
         h('input', { value: c.nome || '', placeholder: 'Nome completo do candidato', oninput: (e) => { c.nome = e.target.value; salvarSessaoDepois(); } }),
         comResultado ? selecao(c, 'parecer', null, [['favoravel', 'Parecer favorável'], ['contrario', 'Parecer contrário']]) : null,
@@ -398,7 +456,9 @@
     garantirDatalist();
     document.querySelectorAll('#abas button').forEach((b) => b.classList.toggle('ativo', b.dataset.vista === (estado.vista === 'editor' ? 'lista' : estado.vista)));
     const v = { lista: vistaLista, editor: vistaEditor, cadastros: vistaCadastros, ajustes: vistaAjustes }[estado.vista]();
+    fecharSug();
     app().replaceChildren(v);
+    prepararSugestoes(app());
     window.scrollTo(0, y);
     const ativo = document.querySelector('.passos button.ativo');
     if (ativo) { const lista = ativo.closest('.passos'); lista.scrollLeft = ativo.parentElement.offsetLeft - 24; }
@@ -521,7 +581,7 @@
     it.participantes = it.participantes || [];
     const comDebate = it.tipo !== 'debate';
     return h('div', { class: 'subcartao' },
-      selecao(it, 'momento', 'Quando foi tratado', F.MOMENTOS, { redesenhar: true, ajuda: m === 'loja' ? 'Assuntos formais e protocolares, com a Loja trabalhando.' : 'Vai para a parte “Período de descanso” da ata.' }),
+      selecao(it, 'momento', 'Quando foi tratado', F.MOMENTOS, { redesenhar: true, ajuda: m === 'loja' ? 'Assuntos formais e protocolares, com a Loja trabalhando.' : 'Vai para a parte “Período de descanso” da ata. Assuntos de descanso seguidos formam um só descanso; a ordem da Agenda define quando a Loja foi ao descanso e voltou.' }),
       ['trabalho', 'palestra', 'prestacao_contas', 'orientacoes'].includes(it.tipo) ? marcar(it, 'slides', 'Com apresentação de slides') : null,
       comDebate ? marcar(it, 'debate', it.tipo === 'prestacao_contas' ? 'Houve perguntas e esclarecimentos' : 'Houve debate (os Irmãos deram suas opiniões)', { redesenhar: true }) : null,
       it.debate || !comDebate ? [
@@ -529,10 +589,27 @@
         h('p', { class: 'ajuda' }, 'Sem nomes, a ata diz “vários Irmãos apresentaram seus pontos de vista”.'),
         texto(it, 'contribuicoes', 'Resumo das contribuições (opcional)', { area: true, linhas: 2, placeholder: 'Ex.: Foram destacados o simbolismo da dualidade e a importância da tolerância entre os Irmãos.' })] : null);
   }
+  /* Grau em que a Loja tratou o assunto: automático pelo tipo, ou escolhido */
+  function blocoGrau(it, s) {
+    const ev = F.fluxo(s);
+    const meu = ev.find((e) => e.tipo === 'item' && e.it === it);
+    const g = meu ? meu.grau : Number(s.grau || 1);
+    const base = Number(s.grau || 1);
+    const muda = ev.find((e) => e.tipo === 'grau' && e.it === it);
+    const auto = F.grauProprio(Object.assign({}, it, { grauLoja: '' }));
+    return h('div', { class: 'bloco-grau' },
+      selecao(it, 'grauLoja', 'Em que grau foi este assunto', [['', 'Padrão: ' + (auto || g) + 'º Grau' + (auto ? ' (pelo tipo do assunto)' : g === base ? ' (o da sessão)' : ' (segue o assunto anterior)')], [1, '1º Grau (A∴M∴)'], [2, '2º Grau (C∴M∴)'], [3, '3º Grau (M∴M∴)']], { redesenhar: true, ajuda: 'Vale também para assuntos do descanso. A ata muda e volta de grau conforme a ordem da Agenda.' }),
+      muda ? h('p', { class: 'aviso-grau' }, muda.para > muda.de
+        ? '↑ Mudança de grau: antes deste assunto, o 1º Diácono retira os Irmãos de grau menor e a Loja passa ao ' + muda.para + 'º Grau. A volta ao ' + base + 'º Grau, com o retorno dos Irmãos, entra sozinha na ata. Horários (opcional) no passo Ocorrências.'
+        : '↓ Mudança de grau: antes deste assunto, a Loja passa ao ' + muda.para + 'º Grau' + (muda.volta ? ' (volta ao grau da sessão) e os Irmãos que aguardavam retornam.' : '.') + ' Horários (opcional) no passo Ocorrências.')
+        : (g !== base ? h('p', { class: 'ajuda' }, 'Tratado com a Loja no ' + g + 'º Grau.') : null));
+  }
   function camposItem(it) {
     const campos = camposItemBase(it);
     const bloco = blocoMomento(it);
-    return bloco ? [].concat(campos, [bloco]) : campos;
+    const s = sessaoAtual();
+    const grau = s ? blocoGrau(it, s) : null;
+    return [].concat(grau ? [grau] : [], campos, bloco ? [bloco] : []);
   }
   function camposItemBase(it) {
     switch (it.tipo) {
@@ -549,7 +626,10 @@
       case 'trabalho': return [
         pessoaCampo(it, 'irmao', 'Quem apresentou'),
         h('div', { class: 'linha2' },
-          selecao(it, 'ordinalTrabalho', 'É trabalho obrigatório de grau?', [['', 'Não'], [1, '1º trabalho'], [2, '2º trabalho'], [3, '3º trabalho']], { redesenhar: true }),
+          campo('É trabalho obrigatório de grau?', h('select', { onchange: (e) => {
+            const antes = it.ordinalTrabalho; it.ordinalTrabalho = e.target.value;
+            if (!antes && it.ordinalTrabalho) { const s = sessaoAtual(); it.grauTrabalho = s && Number(s.grau) === 2 ? 'CM' : 'AM'; }
+            salvarSessaoDepois(); render(); } }, [['', 'Não'], [1, '1º trabalho'], [2, '2º trabalho'], [3, '3º trabalho']].map(([v, r]) => h('option', { value: v, selected: String(it.ordinalTrabalho || '') === String(v) }, r)))),
           it.ordinalTrabalho ? selecao(it, 'grauTrabalho', 'Do grau', [['AM', 'A∴M∴'], ['CM', 'C∴M∴']], { redesenhar: true }) : h('span')),
         texto(it, 'titulo', F.momentoDe(it) === 'descanso' ? 'Tema (opcional)' : 'Título (opcional)', F.momentoDe(it) === 'descanso' ? { placeholder: 'Ex.: o Pavimento Mosaico' } : {}),
         pessoaCampo(it, 'orientador', 'Mestre Maçom orientador (opcional)', { ajuda: 'O V∴M∴ designa um Mestre Maçom para orientar os trabalhos de A∴M∴ e C∴M∴.' }),
@@ -603,7 +683,7 @@
         marcar(it, 'cobrir', 'O Altar foi coberto', { padraoVerdadeiro: true, redesenhar: true }),
         it.cobrir !== false ? texto(it, 'dias', 'Por quantos dias', { tipo: 'number', ajuda: 'Geralmente 30 dias.' }) : null];
       case 'entrega_identidade': return [
-        h('div', { class: 'pilha' }, it.entregas.map((e, i) => h('div', { class: 'subcartao' },
+        h('div', { class: 'pilha zebra' }, it.entregas.map((e, i) => h('div', { class: 'subcartao' },
           pessoaCampo(e, 'recebe', 'Recebeu'),
           selecao(e, 'grau', 'Identidade do grau', [['AM', 'A∴M∴'], ['CM', 'C∴M∴'], ['MM', 'M∴M∴']]),
           pessoaCampo(e, 'entrega', 'Quem entregou (opcional)'),
@@ -618,14 +698,14 @@
         h('div', { class: 'linha2' }, texto(it, 'numeroDoc', 'Número', { placeholder: 'Ex.: 115' }), texto(it, 'origem', 'De quem / gestão', { placeholder: 'Ex.: gestão 2024/2027, do Sereníssimo Grão-Mestre' })),
         texto(it, 'resumo', 'Resumo (opcional)', { area: true, linhas: 2 })];
       case 'reuniao_administrativa': return [
-        campo('Assuntos tratados', h('div', { class: 'pilha' }, it.assuntos.map((a, i) => h('div', { class: 'pessoa' },
+        campo('Assuntos tratados', h('div', { class: 'pilha zebra' }, it.assuntos.map((a, i) => h('div', { class: 'pessoa' },
           h('input', { value: a, placeholder: 'Assunto ' + (i + 1), oninput: (e) => { it.assuntos[i] = e.target.value; salvarSessaoDepois(); } }),
           it.assuntos.length > 1 ? h('button', { type: 'button', class: 'icone', onclick: () => { it.assuntos.splice(i, 1); salvarSessaoDepois(); render(); } }, '✕') : null)),
           h('button', { type: 'button', class: 'link', onclick: () => { it.assuntos.push(''); render(); } }, '+ outro assunto')))];
       case 'eleicao': return [
         h('div', { class: 'linha2' }, texto(it, 'administracao', 'Administração eleita', { placeholder: '2026/2027' }), texto(it, 'posse', 'Data da posse (se já marcada)', { tipo: 'date' })),
         selecao(it, 'forma', 'Como foi eleita', [['unanimidade', 'Por unanimidade'], ['maioria', 'Pela maioria dos votos']], { ajuda: 'O Ritual do York veda a “aclamação”. São eletivos VM, Vigilantes, Tesoureiro e Secretário; os demais cargos aparecem como indicados pelo VM eleito.' }),
-        campo('Nominata eleita', h('div', { class: 'pilha' }, it.cargos.map((c, i) => h('div', { class: 'subcartao' },
+        campo('Nominata eleita', h('div', { class: 'pilha zebra' }, it.cargos.map((c, i) => h('div', { class: 'subcartao' },
           h('input', { value: c.cargo, placeholder: 'Cargo', oninput: (e) => { c.cargo = e.target.value; salvarSessaoDepois(); } }),
           pessoaCampo(c, 'pessoa', null, { remover: () => { it.cargos.splice(i, 1); salvarSessaoDepois(); render(); } }))),
           h('button', { type: 'button', class: 'link', onclick: () => { it.cargos.push({ cargo: '', pessoa: { nome: '', grau: '' } }); render(); } }, '+ cargo')),
@@ -661,6 +741,7 @@
           }
         }, 'Incluir'))) ) : null,
       s.agenda.length ? null : h('p', { class: 'vazio' }, 'Escolha abaixo o que estava na agenda do dia, na ordem em que aconteceu.'),
+      s.agenda.length ? h('p', { class: 'ajuda' }, 'A ordem dos itens é a ordem da ata: as mudanças de grau, os descansos e as voltas aparecem no ponto em que acontecem. Use ↑ ↓ para reordenar.') : null,
       s.agenda.map((it, i) => cartao((i + 1) + ') ' + nomeTipo(it.tipo), h('div', {}, camposItem(it),
         marcar(it, 'naAgenda', 'Constou na Agenda do Dia lida na abertura', { padraoVerdadeiro: F.momentoDe(it) !== 'descanso', redesenhar: true }), (!F.naAgenda(it) ? h('p', { class: 'previa descanso', 'data-item': it.id }, F.momentoDe(it) === 'descanso' ? 'Entra na parte “Período de descanso”, sem constar na Agenda do Dia.' : 'Não consta na Agenda do Dia lida na abertura; entra só no texto da ata.') : h('p', { class: 'previa', 'data-item': it.id }, F.agendaTexto(it)))),
         () => { s.agenda.splice(i, 1); salvarSessaoDepois(); render(); },
@@ -704,9 +785,35 @@
     const tipos = F.TIPOS_OCORRENCIA;
     const nome = (t) => (tipos.find((x) => x[0] === t) || [, t])[1];
     const grauBase = Number(s.grau || 1);
+    const ev = F.fluxo(s);
+    const ligadas = ev.map((e) => e.oc).filter(Boolean);
+    const nomeItem = (it) => (it ? (F.agendaTexto(it) || (F.TIPOS_AGENDA.find((x) => x.id === it.tipo) || {}).nome || '') : '');
+    const estruturais = ev.filter((e) => (e.tipo === 'grau' && !e.volta) || e.tipo === 'descanso');
+    const nDesc = ev.filter((e) => e.tipo === 'descanso').length;
+    const cartaoEstrutural = (e) => {
+      const d = F.dadosEvento(e);
+      const salvar = () => salvarSessaoDepois();
+      if (e.tipo === 'grau') {
+        const volta = ev.slice(ev.indexOf(e) + 1).find((x) => x.tipo === 'grau');
+        return h('div', { class: 'cartao automatico' },
+          h('div', { class: 'cartao-topo' }, h('strong', {}, 'Mudança do ' + e.de + 'º para o ' + e.para + 'º Grau'), h('span', { class: 'etiqueta' }, 'da Agenda')),
+          h('p', { class: 'ajuda' }, 'Por causa de: ' + nomeItem(e.it) + '. ' + (e.para > e.de ? 'A ata registra que o Ir∴ 1º Diácono retirou os Irmãos de grau menor' : 'A ata registra a passagem da Loja ao ' + e.para + 'º Grau') + (volta && volta.volta ? ' e, ao final, o retorno ao ' + grauBase + 'º Grau com os Irmãos que aguardavam.' : '.')),
+          h('div', { class: 'linha2' }, texto(d, 'hora', 'Mudou de grau às (opcional)', { tipo: 'time', salvar }), volta && volta.volta ? texto(d, 'horaFim', 'Voltou ao ' + grauBase + 'º Grau às (opcional)', { tipo: 'time', salvar }) : h('span')),
+          texto(d, 'motivo', 'Motivo diferente (opcional)', { placeholder: 'Sem nada, a ata diz “para trabalho e instrução”', salvar }));
+      }
+      return h('div', { class: 'cartao automatico' },
+        h('div', { class: 'cartao-topo' }, h('strong', {}, (nDesc > 1 ? (e.k + 1) + 'º ' : '') + 'Período de descanso'), h('span', { class: 'etiqueta' }, e.it ? 'da Agenda' : 'ocorrência')),
+        e.it ? h('p', { class: 'ajuda' }, 'Começa com: ' + nomeItem(e.it) + '.') : null,
+        h('div', { class: 'linha2' }, texto(d, 'hora', 'Chamada para o descanso (opcional)', { tipo: 'time', salvar }), texto(d, 'horaFim', 'Volta ao trabalho (opcional)', { tipo: 'time', salvar })),
+        texto(d, 'motivo', 'Para quê (opcional)', { placeholder: 'Ex.: para aguardar a preparação do Candidato', salvar }),
+        texto(d, 'resumo', 'Algo mais no descanso (opcional)', { area: true, linhas: 2, salvar }),
+        e.oc ? h('button', { type: 'button', class: 'link perigo-texto', onclick: () => { s.ocorrencias.splice(s.ocorrencias.indexOf(e.oc), 1); salvarSessaoDepois(); render(); } }, 'Remover esta ocorrência') : null);
+    };
+    const avulsas = s.ocorrencias.filter((o) => !ligadas.includes(o));
     return h('div', { class: 'formulario' },
-      s.ocorrencias.length ? null : h('p', { class: 'vazio' }, 'Nada fora do comum? Pode seguir. A ata dirá que os trabalhos transcorreram com regularidade e harmonia.'),
-      s.ocorrencias.map((o, i) => cartao(nome(o.tipo), h('div', {},
+      estruturais.length ? [h('h3', {}, 'Mudanças de grau e descansos (vêm da Agenda do Dia)'), h('p', { class: 'ajuda' }, 'Já entram na ata, na ordem da Agenda. Aqui você só completa os horários, se quiser.'), estruturais.map(cartaoEstrutural), h('h3', {}, 'Outras ocorrências')] : null,
+      avulsas.length ? null : h('p', { class: 'vazio' }, 'Nada fora do comum? Pode seguir. A ata dirá que os trabalhos transcorreram com regularidade e harmonia.'),
+      avulsas.map((o) => { const i = s.ocorrencias.indexOf(o); return cartao(nome(o.tipo), h('div', {},
         texto(o, 'hora', { descanso: 'Chamada para o descanso', mudanca_grau: 'Suspensão no ' + grauBase + 'º Grau' }[o.tipo] || 'Horário (opcional)', { tipo: 'time' }),
         o.tipo === 'descanso' ? [texto(o, 'horaFim', 'Chamada do descanso para o trabalho', { tipo: 'time' }), texto(o, 'motivo', 'Para quê (opcional)', { placeholder: 'Ex.: para aguardar a preparação do Candidato' }),
           atalhos(o, 'motivo', ['para aguardar a preparação do Candidato', 'enquanto o novo Aprendiz Maçom se vestia'], true),
@@ -715,7 +822,8 @@
           selecao(o, 'grauDestino', 'Loja aberta no', [[2, '2º Grau'], [3, '3º Grau']].filter((x) => x[0] > grauBase), { numero: true }),
           texto(o, 'horaFim', 'Reaberta no ' + grauBase + 'º Grau às', { tipo: 'time' }),
           marcar(o, 'voltou', 'A Loja voltou ao ' + grauBase + 'º Grau na mesma sessão (mesmo sem saber a hora)'),
-          texto(o, 'motivo', 'Para quê (opcional)', { placeholder: 'Ex.: para a instrução dos Companheiros Maçons' })] : null,
+          h('p', { class: 'aviso-grau' }, 'Nenhum assunto da Agenda é deste grau: explique o motivo da mudança.'),
+          texto(o, 'motivo', 'Motivo', { placeholder: 'Ex.: para comunicar um assunto reservado aos Mestres Maçons' })] : null,
         ['ingresso', 'saida', 'grandes_honras', 'exame_visitante'].includes(o.tipo) ? listaPessoas(o.pessoas = o.pessoas || [], o.tipo === 'exame_visitante' ? 'Visitante (opcional)' : 'Irmão(s)') : null,
         o.tipo === 'grao_mestre' ? [
           selecao(o, 'cargoGM', 'Quem', [['Grão-Mestre', 'Sereníssimo Grão-Mestre'], ['Grão-Mestre Adjunto', 'Grão-Mestre Adjunto'], ['Representante', 'Representante do Grão-Mestre']]),
@@ -725,7 +833,7 @@
         o.tipo === 'exame_visitante' ? selecao(o, 'resultado', 'Resultado', [['admitido', 'Qualificado e admitido'], ['retirou', 'Não qualificado, convidado a retirar-se']]) : null,
         ['saida', 'retirada_aprendizes', 'grandes_honras'].includes(o.tipo) ? texto(o, 'motivo', 'Motivo (opcional)') : null,
         o.tipo === 'outro' ? texto(o, 'texto', 'O que aconteceu', { area: true, linhas: 2 }) : null),
-        () => { s.ocorrencias.splice(i, 1); salvarSessaoDepois(); render(); })),
+        () => { s.ocorrencias.splice(i, 1); salvarSessaoDepois(); render(); }); }),
       h('h3', {}, 'Adicionar ocorrência'),
       h('div', { class: 'grade-botoes' }, tipos.map(([t, r]) => h('button', { type: 'button', onclick: () => { s.ocorrencias.push({ tipo: t, hora: '', pessoas: [] }); salvarSessaoDepois(); render(); } }, r)))
     );
@@ -752,18 +860,18 @@
             h('button', { type: 'button', class: 'pequeno', onclick: () => { s.presentes = irmaos.map((i) => ({ id: i.id, nome: i.nome, grau: grauNaData(i, s.data) })); salvarSessaoDepois(); render(); } }, 'Marcar todos'),
             h('button', { type: 'button', class: 'pequeno', onclick: () => { s.presentes = []; salvarSessaoDepois(); render(); } }, 'Desmarcar todos'),
             anterior ? h('button', { type: 'button', class: 'pequeno', onclick: () => { s.presentes = anterior.presentes.filter((p) => irmaos.some((i) => i.id === p.id)).map((p) => Object.assign({}, p)); salvarSessaoDepois(); render(); } }, 'Os mesmos da Ata nº ' + anterior.numero) : null),
-          h('div', { class: 'lista-presenca' }, irmaos.slice().sort(ALFA).map((i) => { const g = grauNaData(i, s.data); return h('label', { class: 'marcar presenca' }, h('input', { type: 'checkbox', checked: marcados.has(i.id), onchange: (e) => { alternar(i, e.target.checked); render(); } }), h('span', {}, i.nome), h('span', { class: 'etiqueta' }, rotuloGrau(g) || 'sem grau')); })),
+          h('div', { class: 'lista-presenca zebra' }, irmaos.slice().sort(ALFA).map((i) => { const g = grauNaData(i, s.data); return h('label', { class: 'marcar presenca' }, h('input', { type: 'checkbox', checked: marcados.has(i.id), onchange: (e) => { alternar(i, e.target.checked); render(); } }), h('span', {}, i.nome), h('span', { class: 'etiqueta' }, rotuloGrau(g) || 'sem grau')); })),
           h('p', { class: 'ajuda' }, 'Faltou alguém na lista? Cadastre na aba Irmãos.')
         ],
       h('h3', {}, 'Irmãos visitantes'),
-      (s.visitantes || []).map((v, i) => h('div', { class: 'subcartao' },
+      (s.visitantes || []).length ? h('div', { class: 'pilha listrada' }, (s.visitantes || []).map((v, i) => h('div', { class: 'subcartao ' + (i % 2 ? 'listra-b' : 'listra-a') },
         pessoaCampo(s.visitantes, i, null, { placeholder: 'Nome do visitante (escolha do cadastro)', comLoja: true, soVisitantes: true, remover: () => { s.visitantes.splice(i, 1); salvarSessaoDepois(); render(); } }),
         (() => { const cad = visitanteDoCadastro(v.nome); const t = cad ? visitaNoAno(cad, s) : ''; return t ? h('p', { class: 'ajuda visita-conta' }, t) : null; })(),
         h('div', { class: 'linha2' },
           texto(v, 'loja', null, { placeholder: 'Loja e número (ex.: Loja David nº 176)', lista: 'dl-lojas', aoSair: (el) => sairDaLoja(v, el, salvarSessaoDepois) }),
           (() => { const c = texto(v, 'potencia', null, { placeholder: 'Potência (ex.: GLMERGS, GORGS, GOB-RS)', lista: 'dl-potencias' }); c.dataset.campo = 'potencia'; return c; })()),
         texto(v, 'cargo', null, { placeholder: 'Cargo, se houver (ex.: VM da Loja David)' }),
-        marcar(v, 'leste', 'Convidado a sentar-se no Leste'))),
+        marcar(v, 'leste', 'Convidado a sentar-se no Leste')))) : null,
       h('button', { type: 'button', class: 'link', onclick: () => { s.visitantes = s.visitantes || []; s.visitantes.push({ nome: '', grau: '', loja: '', potencia: '', cargo: '' }); render(); } }, '+ visitante'),
       h('p', { class: 'ajuda' }, 'Ao escolher um visitante do cadastro, grau, Loja, Potência e cargo vêm sozinhos. Se a Potência não for a GLMERGS, ela sai na ata. Visitantes novos são guardados no cadastro ao gerar a ata.')
     );
@@ -775,6 +883,8 @@
     const nada = 'Sem relatos? A ata registra que, consultados o Oeste, o Sul e os Irmãos presentes, nada houve a relatar.';
     return h('div', { class: 'formulario' },
       h('h3', {}, 'Em Doença e Aflição'),
+      marcar(s, 'puloDoenca', 'O V∴M∴ pulou este momento (não sai na ata)', { redesenhar: true }),
+      s.puloDoenca ? h('p', { class: 'vazio' }, 'A parte “Doença e Aflição” não vai aparecer na ata.') : [
       h('p', { class: 'ajuda' }, 'O V∴M∴ consulta o 1º Vigilante (Oeste), o 2º Vigilante (Sul) e os Irmãos. Registre de forma discreta: quem relatou e por quem. Evite detalhes de diagnóstico.'),
       s.doenca.length ? null : h('p', { class: 'vazio' }, nada),
       s.doenca.map((d, i) => cartao('Relato ' + (i + 1), h('div', {},
@@ -784,9 +894,11 @@
         texto(d, 'detalhe', 'Situação (opcional)', { placeholder: 'Ex.: que se recupera de uma cirurgia' }),
         atalhos(d, 'detalhe', F.ATALHOS.doencaSituacao, true)),
         () => { s.doenca.splice(i, 1); salvarSessaoDepois(); render(); })),
-      h('button', { type: 'button', class: 'secundario', onclick: () => { s.doenca.push({ quem: { nome: '', grau: '' }, porQuem: '', detalhe: '' }); salvarSessaoDepois(); render(); } }, '+ relato em Doença e Aflição'),
+      h('button', { type: 'button', class: 'secundario', onclick: () => { s.doenca.push({ quem: { nome: '', grau: '' }, porQuem: '', detalhe: '' }); salvarSessaoDepois(); render(); } }, '+ relato em Doença e Aflição')],
 
       h('h3', {}, 'Boas Novas'),
+      marcar(s, 'puloBoasNovas', 'O V∴M∴ pulou este momento (não sai na ata)', { redesenhar: true }),
+      s.puloBoasNovas ? h('p', { class: 'vazio' }, 'A parte “Boas Novas” não vai aparecer na ata.') : [
       h('p', { class: 'ajuda' }, 'Logo depois de Doença e Aflição, o V∴M∴ pergunta se algum Irmão tem Boas Novas a compartilhar: nascimentos, aniversários, formaturas, recuperações, conquistas.'),
       s.boasNovas.length ? null : h('p', { class: 'vazio' }, nada),
       s.boasNovas.map((d, i) => cartao('Boa nova ' + (i + 1), h('div', {},
@@ -794,7 +906,7 @@
         texto(d, 'texto', 'O que compartilhou (começando por “o/a…”)', { placeholder: 'Ex.: o nascimento de seu neto Pedro' }),
         atalhos(d, 'texto', F.ATALHOS.boasNovas, true)),
         () => { s.boasNovas.splice(i, 1); salvarSessaoDepois(); render(); })),
-      h('button', { type: 'button', class: 'secundario', onclick: () => { s.boasNovas.push({ quem: { nome: '', grau: '' }, texto: '' }); salvarSessaoDepois(); render(); } }, '+ boa nova')
+      h('button', { type: 'button', class: 'secundario', onclick: () => { s.boasNovas.push({ quem: { nome: '', grau: '' }, texto: '' }); salvarSessaoDepois(); render(); } }, '+ boa nova')]
     );
   }
 
@@ -804,6 +916,12 @@
     s.ausencias = s.ausencias || [];
     return h('div', { class: 'formulario' },
       h('h3', {}, 'Conclusão da Reunião'),
+      marcar(s, 'palavraNegada', 'O V∴M∴ não concedeu a palavra nesta sessão', { redesenhar: true }),
+      s.palavraNegada ? [
+        texto(s, 'palavraMotivo', 'Por quê', { placeholder: 'pelo avançar da hora' }),
+        atalhos(s, 'palavraMotivo', ['pelo avançar da hora', 'em razão da extensão dos trabalhos', 'em razão da cerimônia realizada'], true),
+        marcar(s, 'palavraNoAgape', 'Disse que a palavra seria concedida no ágape', { padraoVerdadeiro: true }),
+        h('p', { class: 'previa' }, 'A ata dirá: “O V∴M∴ informou que, ' + (s.palavraMotivo || 'pelo avançar da hora') + ', não seria concedida a palavra nesta sessão' + (s.palavraNoAgape !== false ? ', ficando facultada aos Irmãos durante o ágape.”' : '.”'))] : [
       h('p', { class: 'ajuda' }, 'O V∴M∴ pergunta ao Oeste, ao Sul e aos Irmãos se têm algum assunto para trazer perante a Loja antes do fechamento.'),
       s.palavraAberta.length ? null : h('p', { class: 'vazio' }, 'Ninguém se manifestou? A ata registra “não houve manifestações”.'),
       s.palavraAberta.map((p, i) => cartao('Manifestação ' + (i + 1), h('div', {},
@@ -811,7 +929,7 @@
         texto(p, 'texto', 'O que disse (resumo, começando pelo verbo)', { area: true, linhas: 2, placeholder: 'Ex.: parabenizou os Irmãos que apresentaram trabalhos' }),
         atalhos(p, 'texto', F.ATALHOS.conclusao)),
         () => { s.palavraAberta.splice(i, 1); salvarSessaoDepois(); render(); })),
-      h('button', { type: 'button', class: 'secundario', onclick: () => { s.palavraAberta.push({ quem: { nome: '', grau: '' }, texto: '' }); salvarSessaoDepois(); render(); } }, '+ manifestação'),
+      h('button', { type: 'button', class: 'secundario', onclick: () => { s.palavraAberta.push({ quem: { nome: '', grau: '' }, texto: '' }); salvarSessaoDepois(); render(); } }, '+ manifestação')],
       h('h3', {}, 'Ausências justificadas (opcional)'),
       s.ausencias.map((_, i) => pessoaCampo(s.ausencias, i, null, { remover: () => { s.ausencias.splice(i, 1); salvarSessaoDepois(); render(); } })),
       h('button', { type: 'button', class: 'link', onclick: () => { s.ausencias.push({ nome: '', grau: '' }); render(); } }, '+ Irmão com ausência justificada'),
@@ -912,8 +1030,80 @@
   function vistaCadastros() {
     const aba = estado.abaCadastro;
     return h('section', {},
-      h('div', { class: 'segmentado largo' }, [['irmaos', 'Quadro da Loja'], ['graus', 'Graus e datas'], ['visitantes', 'Visitantes']].map(([v, r]) => h('button', { type: 'button', class: aba === v ? 'ativo' : '', onclick: () => { estado.abaCadastro = v; render(); } }, r))),
-      aba === 'irmaos' ? tabelaIrmaos() : aba === 'graus' ? tabelaGraus() : tabelaVisitantes());
+      h('div', { class: 'segmentado largo' }, [['irmaos', 'Quadro da Loja'], ['graus', 'Graus e datas'], ['instrucoes', 'Instruções e trabalhos'], ['visitantes', 'Visitantes']].map(([v, r]) => h('button', { type: 'button', class: aba === v ? 'ativo' : '', onclick: () => { estado.abaCadastro = v; render(); } }, r))),
+      aba === 'irmaos' ? tabelaIrmaos() : aba === 'graus' ? tabelaGraus() : aba === 'instrucoes' ? tabelaInstrucoes() : tabelaVisitantes());
+  }
+  /* ---------- Instruções recebidas e trabalhos apresentados (A∴M∴ e C∴M∴) ----------
+     Vem sozinho das atas; datas antigas podem ser informadas à mão (ficam em config.historicoGrau). */
+  const ETAPAS_GRAU = {
+    AM: { titulo: 'Aprendiz Maçom', itens: [['i-1-I', '1ª Instrução, Parte I'], ['i-1-II', '1ª Instrução, Parte II'], ['i-2-I', '2ª Instrução, Parte I'], ['i-2-II', '2ª Instrução, Parte II (sem trabalho)'], ['t-1', '1º trabalho'], ['t-2', '2º trabalho'], ['t-3', '3º trabalho'], ['i-sala', 'Apresentação da Sala da Loja (não conta)', true]] },
+    CM: { titulo: 'Companheiro Maçom', itens: [['i-1-I', '1ª Instrução, Parte I'], ['i-1-II', '1ª Instrução, Parte II'], ['i-2', '2ª Instrução'], ['i-3', '3ª Instrução (sem trabalho)'], ['t-1', '1º trabalho'], ['t-2', '2º trabalho'], ['t-3', '3º trabalho']] }
+  };
+  /* Chaves de etapa cumpridas por um item da agenda */
+  function chavesDoItem(it) {
+    if (it.tipo === 'trabalho' && it.ordinalTrabalho) return [(it.grauTrabalho || 'AM') + '-t-' + it.ordinalTrabalho];
+    if (it.tipo !== 'instrucao') return [];
+    const g = it.grauInstrucao || 'AM';
+    if (g === 'AM' && it.codigo) return ['AM-i-' + it.codigo];
+    const n = Number(it.numero) || 1;
+    if (g === 'AM') return n > 2 ? [] : it.parte === 'Parte I' ? ['AM-i-' + n + '-I'] : it.parte === 'Parte II' ? ['AM-i-' + n + '-II'] : ['AM-i-' + n + '-I', 'AM-i-' + n + '-II'];
+    if (g !== 'CM') return [];
+    if (n === 1) return it.parte === 'Parte I' ? ['CM-i-1-I'] : it.parte === 'Parte II' ? ['CM-i-1-II'] : ['CM-i-1-I', 'CM-i-1-II'];
+    return ['CM-i-' + n];
+  }
+  /* { irmaoId: { chave: [{ sessao, data, numero, grau }] } } a partir das atas */
+  function etapasDasAtas() {
+    const porNome = {}; S.db.irmaos.forEach((i) => { if (i.nome) porNome[semAc(i.nome)] = i.id; });
+    const out = {};
+    const anota = (nome, chave, s) => {
+      const id = porNome[semAc(nome)]; if (!id) return;
+      const m = out[id] = out[id] || {}; const l = m[chave] = m[chave] || [];
+      if (!l.some((x) => x.id === s.id)) l.push({ id: s.id, data: s.data || '', numero: s.numero, grau: s.grau });
+    };
+    S.db.sessoes.forEach((s) => (s.agenda || []).forEach((it) => {
+      const ch = chavesDoItem(it); if (!ch.length) return;
+      const quem = it.tipo === 'trabalho' ? [it.irmao] : (it.irmaos || []);
+      quem.forEach((p) => p && p.nome && ch.forEach((c) => anota(p.nome, c, s)));
+    }));
+    Object.values(out).forEach((m) => Object.values(m).forEach((l) => l.sort((a, b) => a.data.localeCompare(b.data))));
+    return out;
+  }
+  function tabelaInstrucoes() {
+    const hist = S.db.config.historicoGrau = S.db.config.historicoGrau || {};
+    const atas = etapasDasAtas();
+    const filtro = estado.filtroInstr || 'AMCM';
+    const busca = semAc(estado.buscaInstr);
+    const gruposDe = (i) => i.grau === 'AM' ? ['AM'] : ['AM', 'CM'];
+    const pend = (i) => gruposDe(i).filter((g) => g === i.grau).reduce((n, g) => n + ETAPAS_GRAU[g].itens.filter(([c, , extra]) => !extra && !(atas[i.id] || {})[g + '-' + c] && !(hist[i.id] || {})[g + '-' + c]).length, 0);
+    let lista = S.db.irmaos.filter((i) => i.ativo !== false && i.nome);
+    if (filtro === 'AMCM') lista = lista.filter((i) => i.grau === 'AM' || i.grau === 'CM');
+    else if (filtro !== 'todos') lista = lista.filter((i) => i.grau === filtro);
+    if (estado.soPendentes) lista = lista.filter((i) => pend(i) > 0);
+    if (busca) lista = lista.filter((i) => semAc(i.nome).includes(busca));
+    lista.sort((a, b) => ORDEM_GRAU.indexOf(a.grau) - ORDEM_GRAU.indexOf(b.grau) || ALFA(a, b));
+    const devendo = S.db.irmaos.filter((i) => i.ativo !== false && (i.grau === 'AM' || i.grau === 'CM') && pend(i) > 0).length;
+    const etapa = (i, g, c, rot) => {
+      const chave = g + '-' + c, da = (atas[i.id] || {})[chave], man = (hist[i.id] || {})[chave];
+      const feito = (da && da.length) || man;
+      return h('div', { class: 'etapa ' + (feito ? 'feita' : 'pendente') },
+        h('span', { class: 'etapa-nome' }, (feito ? '✓ ' : '○ ') + rot),
+        da && da.length ? da.map((x) => h('button', { type: 'button', class: 'link etapa-ata', title: 'Abrir a ata', onclick: () => { estado.sessaoId = x.id; estado.passo = 1; estado.vista = 'editor'; render(); window.scrollTo(0, 0); } }, 'Ata nº ' + String(x.numero || '').padStart(2, '0') + ' · ' + E.dataCurta(x.data) + ' · ' + x.grau + 'º Grau'))
+          : h('label', { class: 'etapa-data' }, h('span', {}, man ? 'Data informada' : 'Antes do sistema? Data:'),
+            h('input', { type: 'date', value: man || '', onchange: (e) => { if (!dataCompleta(e.target.value)) return; const m = hist[i.id] = hist[i.id] || {}; if (e.target.value) m[chave] = e.target.value; else delete m[chave]; salvarConfigDepois(); render(); } })));
+    };
+    return h('div', { class: 'formulario largura-total' },
+      h('p', { class: 'ajuda' }, 'As instruções e os trabalhos obrigatórios de grau aparecem sozinhos a partir das atas (instrução marcada para o Irmão; trabalho marcado como “1º, 2º ou 3º trabalho”). Para o que foi feito antes do sistema, informe a data.'),
+      h('div', { class: 'faixa' + (devendo ? ' alerta' : '') }, devendo ? devendo + (devendo > 1 ? ' Irmãos A∴M∴ e C∴M∴ ainda têm' : ' Irmão A∴M∴ ou C∴M∴ ainda tem') + ' instrução ou trabalho do grau atual pendente.' : 'Nenhuma pendência entre os A∴M∴ e C∴M∴.'),
+      h('div', { class: 'filtros-instr' },
+        h('div', { class: 'segmentado' }, [['AMCM', 'A∴M∴ e C∴M∴'], ['AM', 'A∴M∴'], ['CM', 'C∴M∴'], ['todos', 'Todos']].map(([v, r]) => h('button', { type: 'button', class: filtro === v ? 'ativo' : '', onclick: () => { estado.filtroInstr = v; render(); } }, r))),
+        h('label', { class: 'marcar' }, h('input', { type: 'checkbox', checked: !!estado.soPendentes, onchange: (e) => { estado.soPendentes = e.target.checked; render(); } }), h('span', {}, 'Só quem tem pendência no grau atual')),
+        h('input', { type: 'search', placeholder: 'Procurar Irmão', value: estado.buscaInstr || '', oninput: (e) => { estado.buscaInstr = e.target.value; const pos = e.target.selectionStart; render(); const el = app().querySelector('input[type=search]'); if (el) { el.focus(); el.setSelectionRange(pos, pos); } } })),
+      lista.length ? h('div', { class: 'pilha listrada' }, lista.map((i, k) => {
+        const p = pend(i);
+        return h('div', { class: 'subcartao instr ' + (k % 2 ? 'listra-b' : 'listra-a') },
+          h('div', { class: 'instr-topo' }, h('strong', {}, i.nome), h('span', { class: 'etiqueta' }, rotuloGrau(i.grau) || 'sem grau'), i.grau === 'AM' || i.grau === 'CM' ? h('span', { class: 'etiqueta ' + (p ? 'alerta' : 'ok') }, p ? p + ' pendente' + (p > 1 ? 's' : '') : 'em dia') : null),
+          gruposDe(i).map((g) => h('div', { class: 'instr-grupo' }, h('span', { class: 'instr-grau' }, ETAPAS_GRAU[g].titulo), h('div', { class: 'etapas' }, ETAPAS_GRAU[g].itens.map(([c, rot]) => etapa(i, g, c, rot))))));
+      })) : h('p', { class: 'vazio' }, 'Nenhum Irmão neste filtro.'));
   }
   const ALFA = (a, b) => (a.nome || '').localeCompare(b.nome || '', 'pt', { sensitivity: 'base' });
   function tabelaIrmaos() {
@@ -924,8 +1114,9 @@
       conferir ? h('div', { class: 'faixa alerta' }, conferir + ' nomes vieram das atas antigas e precisam ser conferidos (grau e grafia). ',
         h('button', { type: 'button', class: 'pequeno', onclick: () => { lista.forEach((i) => delete i.conferir); salvarListaDepois('irmaos'); render(); } }, 'Já conferi todos')) : null,
       S.modoGoogle() ? h('p', { class: 'ajuda' }, 'Dica: você também pode editar esta lista direto na aba “Irmaos” da planilha da Loja.') : null,
-      h('div', { class: 'tabela' }, h('div', { class: 'linha-tabela cabecalho' }, h('span', {}, 'CIM'), h('span', {}, 'Nome'), h('span', {}, 'Grau'), h('span', {}, '')),
-        ordem.map((i) => h('div', { class: 'linha-tabela' + (i.ativo === false ? ' inativo' : '') },
+      h('input', { type: 'search', placeholder: 'Procurar Irmão (nome ou CIM)', value: estado.buscaQuadro || '', oninput: (e) => { estado.buscaQuadro = e.target.value; const pos = e.target.selectionStart; render(); const el = app().querySelector('input[type=search]'); if (el) { el.focus(); el.setSelectionRange(pos, pos); } } }),
+      h('div', { class: 'tabela zebra' }, h('div', { class: 'linha-tabela cabecalho' }, h('span', {}, 'CIM'), h('span', {}, 'Nome'), h('span', {}, 'Grau'), h('span', {}, '')),
+        ordem.filter((i) => !estado.buscaQuadro || !i.nome || semAc((i.nome || '') + ' ' + (i.matricula || '')).includes(semAc(estado.buscaQuadro))).map((i) => h('div', { class: 'linha-tabela' + (i.ativo === false ? ' inativo' : '') },
         h('input', { class: 'cim', value: i.matricula || '', placeholder: 'CIM', 'aria-label': 'CIM (identidade maçônica)', inputmode: 'numeric', oninput: (e) => { i.matricula = e.target.value.trim(); salvarListaDepois('irmaos'); } }),
         h('input', { value: i.nome, 'aria-label': 'Nome', oninput: (e) => { i.nome = e.target.value; delete i.conferir; salvarListaDepois('irmaos'); } }),
         h('select', { 'aria-label': 'Grau', onchange: (e) => { i.grau = e.target.value; delete i.conferir; salvarListaDepois('irmaos'); } }, GRAU_OPC.map(([v, r]) => h('option', { value: v, selected: i.grau === v }, r))),
@@ -957,8 +1148,8 @@
   function dataCompleta(v) { return !v || /^(19|20)\d\d-\d\d-\d\d$/.test(v); }
   /* Registro das datas de Iniciação, Passagem, Elevação e Instalação de cada Irmão */
   function tabelaGraus() {
-    const busca = (estado.buscaGraus || '').trim().toLowerCase();
-    const lista = S.db.irmaos.filter((i) => i.ativo !== false && (!busca || i.nome.toLowerCase().includes(busca)))
+    const busca = semAc(estado.buscaGraus);
+    const lista = S.db.irmaos.filter((i) => i.ativo !== false && (!busca || semAc(i.nome).includes(busca)))
       .sort(ALFA);
     return h('div', { class: 'formulario largura-total' },
       h('p', { class: 'ajuda' }, 'Registre as datas conforme forem acontecendo. A ata usa o grau que cada Irmão tinha na data da sessão. Sem datas, vale o grau do Quadro da Loja.'),
@@ -1063,17 +1254,51 @@
     return S.db.visitantes.filter((v) => v.nome).map((v) => ({ v, vs: visitasDe(v).filter((x) => x.data.slice(0, 4) === ano) }))
       .filter((x) => x.vs.length).sort((a, b) => b.vs.length - a.vs.length || ALFA(a.v, b.v));
   }
+  /* Números do ano: Lojas, Potências, graus e sessões com visitantes */
+  function estatisticasVisitas(ano, dados) {
+    const agrupa = (chave, rot) => {
+      const m = {};
+      dados.forEach((x) => { const k = semAc(x.v[chave]) || '-'; const g = m[k] = m[k] || { nome: (x.v[chave] || '').trim() || rot, irmaos: 0, visitas: 0 }; g.irmaos++; g.visitas += x.vs.length; });
+      return Object.values(m).sort((a, b) => b.irmaos - a.irmaos || b.visitas - a.visitas || a.nome.localeCompare(b.nome, 'pt'));
+    };
+    const graus = ['MI', 'MM', 'CM', 'AM', ''].map((g) => { const d = dados.filter((x) => (x.v.grau || '') === g); return { grau: g ? rotuloGrau(g) : 'Sem grau', irmaos: d.length, visitas: d.reduce((t, x) => t + x.vs.length, 0) }; }).filter((g) => g.irmaos);
+    const sessoesAno = S.db.sessoes.filter((s) => (s.data || '').slice(0, 4) === ano);
+    const porSessao = sessoesAno.map((s) => ({ s, n: (s.visitantes || []).filter((x) => x.nome && !/^\[/.test(x.nome)).length })).filter((x) => x.n);
+    const maior = porSessao.slice().sort((a, b) => b.n - a.n)[0];
+    const lojas = agrupa('loja', 'Loja não informada'), potencias = agrupa('potencia', 'Potência não informada');
+    return {
+      lojas, potencias, graus,
+      nLojas: lojas.filter((l) => l.nome !== 'Loja não informada').length,
+      nPotencias: potencias.filter((l) => l.nome !== 'Potência não informada').length,
+      sessoes: sessoesAno.length, comVisita: porSessao.length,
+      media: porSessao.length ? (porSessao.reduce((t, x) => t + x.n, 0) / porSessao.length) : 0,
+      maior, assiduos: dados.filter((x) => x.vs.length > 1).length
+    };
+  }
   function relatorioVisitas() {
     const anos = Array.from(new Set(S.db.sessoes.filter((s) => (s.visitantes || []).some((x) => x.nome && !/^\[/.test(x.nome))).map((s) => (s.data || '').slice(0, 4)).filter(Boolean))).sort().reverse();
     if (!estado.anoRel || !anos.includes(estado.anoRel)) estado.anoRel = anos[0] || String(new Date().getFullYear());
     const ano = estado.anoRel, dados = dadosRelatorio(ano);
     const total = dados.reduce((t, x) => t + x.vs.length, 0);
     const desc = (v) => [rotuloGrau(v.grau), v.loja, v.potencia].filter(Boolean).join(' · ');
+    const est = estatisticasVisitas(ano, dados);
+    const num = (n) => String(Math.round(n * 10) / 10).replace('.', ',');
+    const resumo = [
+      ['Visitantes diferentes', dados.length], ['Visitas', total], ['Lojas diferentes', est.nLojas], ['Potências', est.nPotencias],
+      ['Sessões com visitantes', est.comVisita + ' de ' + est.sessoes], ['Média por sessão com visita', num(est.media)],
+      ['Voltaram mais de uma vez', est.assiduos], ['Sessão mais visitada', est.maior ? est.maior.n + ' (Ata ' + String(est.maior.s.numero || '').padStart(2, '0') + ', ' + ddmm(est.maior.s.data) + ')' : '-']
+    ];
+    const tabelaGrupo = (titulo, col, linhas) => h('div', { class: 'rel-grupo' }, h('h3', {}, titulo),
+      h('div', { class: 'tabela-rel' }, h('div', { class: 'rel-linha est cabecalho' }, h('span', {}, col), h('span', {}, 'Irmãos'), h('span', {}, 'Visitas')),
+        linhas.map((l, k) => h('div', { class: 'rel-linha est ' + (k % 2 ? 'listra-b' : 'listra-a') }, h('span', {}, l.nome || l.grau), h('span', { class: 'rel-num' }, String(l.irmaos)), h('span', { class: 'rel-num' }, String(l.visitas))))));
     const imprimir = () => {
       const w = window.open('', '_blank'); if (!w) { aviso('O navegador bloqueou a janela. Permita pop-ups para este site.'); return; }
       const esc = (t) => String(t || '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
       w.document.write('<!doctype html><meta charset="utf-8"><title>Visitantes ' + ano + '</title><style>body{font-family:Arial,sans-serif;margin:24px;color:#1f2430}h1{font-size:18px}table{border-collapse:collapse;width:100%;font-size:13px}td,th{border:1px solid #ccc;padding:6px;text-align:left;vertical-align:top}th{background:#eef1f7}tr:nth-child(even) td{background:#f7f8fb}</style>' +
-        '<h1>Irmãos visitantes em ' + ano + ' – ' + esc(S.db.config.lojaNome || '') + '</h1><p>' + dados.length + ' visitantes, ' + total + ' visitas.</p><table><tr><th>Visitante</th><th>Loja e Potência</th><th>Visitas</th><th>Sessões</th></tr>' +
+        '<h1>Irmãos visitantes em ' + ano + ' – ' + esc(S.db.config.lojaNome || '') + '</h1>' +
+        '<table style="width:auto;margin-bottom:16px">' + resumo.map(([r, v]) => '<tr><th>' + esc(r) + '</th><td>' + esc(v) + '</td></tr>').join('') + '</table>' +
+        [['Por grau', 'Grau', est.graus], ['Por Loja', 'Loja', est.lojas], ['Por Potência', 'Potência', est.potencias]].map(([t, c, ls]) => '<h2 style="font-size:15px">' + t + '</h2><table style="width:auto;margin-bottom:12px"><tr><th>' + c + '</th><th>Irmãos</th><th>Visitas</th></tr>' + ls.map((l) => '<tr><td>' + esc(l.nome || l.grau) + '</td><td>' + l.irmaos + '</td><td>' + l.visitas + '</td></tr>').join('') + '</table>').join('') +
+        '<h2 style="font-size:15px">Visitantes</h2><table><tr><th>Visitante</th><th>Loja e Potência</th><th>Visitas</th><th>Sessões</th></tr>' +
         dados.map((x) => '<tr><td>' + esc(rotuloGrau(x.v.grau) + ' ' + x.v.nome) + '</td><td>' + esc([x.v.loja, x.v.potencia].filter(Boolean).join(' · ')) + '</td><td>' + x.vs.length + '</td><td>' + esc(x.vs.map((s) => E.dataCurta(s.data) + (s.numero ? ' (Ata ' + String(s.numero).padStart(2, '0') + ')' : '')).join('; ')) + '</td></tr>').join('') + '</table>');
       w.document.close(); w.focus(); w.print();
     };
@@ -1082,6 +1307,10 @@
         h('label', { class: 'campo' }, h('span', { class: 'rotulo' }, 'Ano'), h('select', { onchange: (e) => { estado.anoRel = e.target.value; render(); } }, (anos.length ? anos : [ano]).map((a) => h('option', { value: a, selected: a === ano }, a)))),
         h('button', { type: 'button', class: 'secundario', onclick: imprimir }, 'Imprimir ou salvar PDF')),
       h('p', { class: 'ajuda' }, dados.length ? dados.length + ' visitantes e ' + total + ' visitas em ' + ano + ', pelas atas preenchidas.' : 'Nenhum visitante registrado nas atas de ' + ano + '.'),
+      dados.length ? [
+        h('div', { class: 'rel-resumo' }, resumo.map(([r, v]) => h('div', { class: 'rel-numero' }, h('strong', {}, String(v)), h('span', {}, r)))),
+        h('div', { class: 'rel-grupos' }, tabelaGrupo('Por grau', 'Grau', est.graus), tabelaGrupo('Por Potência', 'Potência', est.potencias), tabelaGrupo('Por Loja', 'Loja', est.lojas)),
+        h('h3', {}, 'Visitantes')] : null,
       dados.length ? h('div', { class: 'tabela-rel' },
         h('div', { class: 'rel-linha cabecalho' }, h('span', {}, 'Visitante'), h('span', {}, 'Visitas'), h('span', {}, 'Sessões')),
         dados.map((x, k) => h('div', { class: 'rel-linha ' + (k % 2 ? 'listra-b' : 'listra-a') },
@@ -1163,7 +1392,7 @@
       marcar(c, 'aberturaRitual', 'Registrar as formalidades de abertura (Loja coberta e Palavra recebida pelos Diáconos)', { salvar: salvarConfigDepois, padraoVerdadeiro: true }),
       marcar(c, 'fechamentoRitual', 'Registrar o fechamento completo (“assim permanecendo até a próxima sessão ordinária…”)', { salvar: salvarConfigDepois, padraoVerdadeiro: true }),
       marcar(c, 'abrevPontos', 'Usar os três pontos nas abreviações (V∴M∴, Ir∴). Desmarque para o estilo do Ritual do York: VM, Ir., MM', { salvar: salvarConfigDepois, padraoVerdadeiro: true }),
-      h('p', { class: 'ajuda versao' }, 'Sistema de Atas Cáritas 268 · versão 2.8.1 (Rito de York)')
+      h('p', { class: 'ajuda versao' }, 'Sistema de Atas Cáritas 268 · versão 2.9.2 (Rito de York)')
     );
   }
 

@@ -261,3 +261,50 @@ input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px s
 .c-acoes { grid-column: span 2; display: flex; align-items: flex-end; justify-content: flex-end; }
 .cartao-visitante.novo .c-obs, .cartao-visitante.novo .c-visitas { grid-column: span 6; }
 @media (max-width: 900px) { .c-obs, .c-visitas, .cartao-visitante.novo .c-obs, .cartao-visitante.novo .c-visitas { grid-column: span 12; } .c-acoes { grid-column: span 12; justify-content: flex-start; } }
+
+/* 2.9: sugestões próprias (todos os navegadores) e listas zebradas */
+.sugestoes { position: absolute; z-index: 50; margin: 0; padding: 0; list-style: none; max-height: 280px; overflow-y: auto; background: #fff; border: 1px solid #aebbd3; border-radius: 8px; box-shadow: 0 6px 18px rgba(29,43,79,.18); }
+.sugestoes li { display: flex; flex-direction: column; padding: 8px 12px; cursor: pointer; border-bottom: 1px solid #e1e6f0; }
+.sugestoes li:last-child { border-bottom: 0; }
+.sugestoes li:hover, .sugestoes li.ativo { background: var(--azul); color: #fff; }
+.sugestoes li:hover .sug-rotulo, .sugestoes li.ativo .sug-rotulo { color: #dfe5f2; }
+.sug-valor { font-weight: 600; }
+.sug-rotulo { font-size: .82rem; color: var(--suave); }
+.zebra > :nth-child(even of :not(button, .cabecalho)) { background: var(--listra-b); }
+.zebra > :nth-child(odd of :not(button, .cabecalho)) { background: var(--listra-a); }
+.pilha.zebra { gap: 0; }
+.pilha.zebra > .pessoa, .pilha.zebra > .subcartao { padding: 8px 10px; border-radius: 6px; }
+.pilha.zebra > .subcartao { border-left: 0; }
+.pilha.zebra > button { margin-top: 6px; background: none; }
+.lista-presenca.zebra { gap: 0; border: 1px solid var(--borda); border-radius: var(--raio); overflow: hidden; }
+.lista-presenca.zebra .marcar.presenca { padding: 8px 12px; border-bottom: 1px solid #c5cfe2; }
+.tabela.zebra .linha-tabela:not(.cabecalho):nth-child(odd) { background: var(--listra-b); }
+.bloco-grau { margin-top: .4rem; }
+.aviso-grau { margin: .3rem 0 0; padding: 8px 12px; border-radius: 8px; background: var(--alerta-claro); border-left: 4px solid var(--ouro); color: var(--alerta); font-size: .9rem; }
+.cartao.automatico { border-left: 4px solid var(--azul); background: var(--azul-claro); }
+.perigo-texto { color: var(--erro); }
+.filtros-instr { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
+.filtros-instr input[type=search] { flex: 1 1 220px; }
+.subcartao.instr { gap: 8px; }
+.instr-topo { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.instr-grupo { display: flex; flex-direction: column; gap: 4px; }
+.instr-grau { font-size: .78rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--azul); }
+.etapas { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px; }
+.etapa { background: #fff; border: 1px solid var(--borda); border-radius: 8px; padding: 6px 8px; display: flex; flex-direction: column; gap: 2px; font-size: .88rem; }
+.etapa.feita { border-color: #9fcdb3; background: var(--ok-claro); }
+.etapa.pendente .etapa-nome { color: var(--alerta); }
+.etapa-nome { font-weight: 600; }
+.etapa-ata { text-align: left; font-size: .82rem; padding: 0; }
+.etapa-data { display: flex; flex-direction: column; font-size: .78rem; color: var(--suave); gap: 2px; }
+.etapa-data input { font-size: .85rem; padding: 4px 6px; }
+.etiqueta.alerta { background: var(--alerta-claro); color: var(--alerta); }
+.rel-resumo { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin: .4rem 0 1rem; }
+.rel-numero { background: var(--azul-claro); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; }
+.rel-numero strong { font-size: 1.25rem; color: var(--azul); }
+.rel-numero span { font-size: .8rem; color: var(--suave); }
+.rel-grupos { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; align-items: start; }
+.rel-grupo h3 { margin-top: 0; }
+.rel-linha.est { grid-template-columns: 1fr 60px 60px; }
+@media (max-width: 640px) { .rel-linha.est { grid-template-columns: 1fr 52px 52px; } .rel-linha.est > span:last-child { grid-column: auto; } }
+.bloco-grau { margin: 0 0 .6rem; padding: 8px 10px; background: var(--azul-claro); border-radius: 8px; }
+.bloco-grau .campo { margin: 0; }

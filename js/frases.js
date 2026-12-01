@@ -50,14 +50,64 @@
      no descanso = informal (slides, debates, palestras, contas, orientações). */
   const MOMENTOS = [
     ['loja', 'Em loja, com a Loja trabalhando'],
-    ['descanso', 'No período de descanso (informal)'],
-    ['apos', 'Em loja, depois do descanso']
+    ['descanso', 'No período de descanso (informal)']
   ];
   /* Tipos que podem acontecer no descanso e o momento padrão de cada um */
   const MOMENTO_PADRAO = { trabalho: 'loja', palestra: 'descanso', debate: 'descanso', orientacoes: 'descanso', prestacao_contas: 'descanso', reuniao_administrativa: 'loja', instrucao: 'loja', outro: 'loja' };
   /* Entra na Agenda do Dia lida na abertura? Em loja sempre; no descanso só se marcado */
   const naAgenda = (it) => (momentoDe(it) === 'descanso' ? !!it.naAgenda : it.naAgenda !== false);
-  const momentoDe = (it) => (MOMENTO_PADRAO[it.tipo] !== undefined ? (it.momento || MOMENTO_PADRAO[it.tipo]) : 'loja');
+  const momentoDe = (it) => { const m = MOMENTO_PADRAO[it.tipo] !== undefined ? (it.momento || MOMENTO_PADRAO[it.tipo]) : 'loja'; return m === 'apos' ? 'loja' : m; };
+  /* Grau em que a Loja precisa estar para tratar o assunto (0 = qualquer um, segue o grau do momento) */
+  const NUM_GRAU = { AM: 1, CM: 2, MM: 3, MI: 3 };
+  function grauProprio(it) {
+    if (Number(it.grauLoja)) return Number(it.grauLoja);
+    if (it.tipo === 'instrucao') return NUM_GRAU[it.grauInstrucao || 'AM'];
+    if (it.tipo === 'trabalho' && it.ordinalTrabalho) return NUM_GRAU[it.grauTrabalho || 'AM'];
+    if (it.tipo === 'cerimonia') return { 'Iniciação': 1, 'Passagem': 2, 'Elevação': 3 }[it.cerimonia || 'Iniciação'] || 0;
+    if (it.tipo === 'eleicao') return 3;
+    return 0;
+  }
+  /* Grau mais alto em que o assunto pode ser tratado: um A∴M∴ que apresenta trabalho exige a Loja no 1º Grau */
+  function tetoGrau(it) {
+    if (!['trabalho', 'palestra', 'debate'].includes(it.tipo) || it.convidado) return 0;
+    const gs = [it.irmao].filter((p) => p && p.nome && NUM_GRAU[p.grau]).map((p) => NUM_GRAU[p.grau]);
+    return gs.length ? Math.min.apply(null, gs) : 0;
+  }
+  /* Sequência da sessão conforme a ordem da Agenda do Dia: assuntos, mudanças de grau e descansos */
+  function fluxo(s) {
+    const base = Number(s.grau || 1);
+    const ev = [];
+    let g = base, emDesc = false, k = 0;
+    (s.agenda || []).forEach((it) => {
+      const d = momentoDe(it) === 'descanso';
+      const teto = d ? 0 : tetoGrau(it);
+      const alvo = grauProprio(it) || (teto && teto < g ? teto : g);
+      if (emDesc && (!d || alvo !== g)) { ev.push({ tipo: 'fimDescanso' }); emDesc = false; }
+      if (alvo !== g) { ev.push({ tipo: 'grau', de: g, para: alvo, it, volta: alvo === base }); g = alvo; }
+      if (d && !emDesc) { ev.push({ tipo: 'descanso', it, k: k++ }); emDesc = true; }
+      ev.push({ tipo: 'item', it, grau: g, desc: d });
+    });
+    if (!k && (s.ocorrencias || []).some((o) => o.tipo === 'descanso')) { ev.push({ tipo: 'descanso', it: null, k: k++ }); emDesc = true; }
+    if (emDesc) ev.push({ tipo: 'fimDescanso' });
+    if (g !== base) ev.push({ tipo: 'grau', de: g, para: base, it: null, volta: true });
+    // mudança de grau registrada à mão em Ocorrências: vira a primeira mudança da Agenda para o mesmo grau
+    const manuais = (s.ocorrencias || []).filter((o) => o.tipo === 'mudanca_grau');
+    ev.filter((e) => e.tipo === 'grau' && !e.volta).forEach((e) => {
+      const i = manuais.findIndex((o) => Number(o.grauDestino || base + 1) === e.para);
+      if (i >= 0) { e.oc = manuais[i]; manuais.splice(i, 1); }
+    });
+    ev.forEach((e) => { if (e.tipo === 'descanso') e.oc = e.k === 0 ? (s.ocorrencias || []).find((o) => o.tipo === 'descanso') : null; });
+    return ev;
+  }
+  /* Onde ficam os horários de cada mudança de grau e de cada descanso */
+  function dadosEvento(e) {
+    if (!e) return {};
+    if (e.oc) return e.oc;
+    if (!e.it) return {};
+    const campo = e.tipo === 'descanso' ? 'descanso' : 'mudanca';
+    e.it[campo] = e.it[campo] || {};
+    return e.it[campo];
+  }
   const NATUREZA_ORIENT = [
     ['orientacoes', 'Orientações gerais aos Irmãos'],
     ['treinamento', 'Treinamento'],
@@ -438,6 +488,14 @@
     }
   }
 
+  /* Todo assunto da Agenda aparece no desenvolvimento, mesmo sem detalhes preenchidos */
+  function narrativaItem(it) {
+    const t = narrativa(it);
+    if (t) return t;
+    const a = agendaTexto(it);
+    return 'Foi tratado o seguinte assunto: ' + ponto(a || it.titulo || '[descrever o assunto]');
+  }
+
   /* ---------- Ocorrências ---------- */
   const TIPOS_OCORRENCIA = [
     ['descanso', 'Chamada do trabalho para o descanso'],
@@ -451,6 +509,38 @@
     ['exame_visitante', 'Visitante examinado por comissão'],
     ['outro', 'Outra ocorrência']
   ];
+
+  /* Mudança de grau: quem sai ou volta pela porta, pelo Ir∴ 1º Diácono */
+  const NOME_GRUPO = { 1: 'Aprendizes Maçons', 2: 'Companheiros Maçons' };
+  function grupoGraus(lo, hi, s) {
+    const gs = []; for (let g = lo; g <= hi; g++) if (NOME_GRUPO[g] && haPresentes(s, g)) gs.push(g);
+    if (!gs.length) return '';
+    return gs.length === 2 ? 'Aprendizes e Companheiros Maçons' : NOME_GRUPO[gs[0]];
+  }
+  /* Havia Irmãos desse grau na sessão? Sem lista de presença, considera que sim. */
+  function haPresentes(s, g) {
+    const sigla = { 1: 'AM', 2: 'CM' }[g];
+    const lista = (s.presentes || []).concat((s.visitantes || []).filter((v) => v.nome));
+    if (s.presencaManual) { const c = s.contagem || {}; if (['MI', 'MM', 'CM', 'AM'].some((x) => Number(c[x]))) return Number(c[sigla]) > 0; }
+    if (!(s.presentes || []).length) return true;
+    return lista.some((p) => p.grau === sigla);
+  }
+  function transicaoGrau(de, para, d, volta, s) {
+    const h = volta ? (d.horaFim ? 'Às ' + E.hora(d.horaFim) + ', concluída essa parte, ' : 'Concluída essa parte, ') : (d.hora ? 'Às ' + E.hora(d.hora) + ', ' : '');
+    const motivo = !volta ? (d.motivo ? ', ' + semPonto(d.motivo) : ' para trabalho e instrução') : '';
+    let t;
+    if (para > de) {
+      const quem = grupoGraus(de, para - 1, s);
+      t = h + 'o ' + VM + (quem ? ' determinou ao Ir∴ 1º Diácono que retirasse da Sala da Loja os Irmãos ' + quem + ' e, renunciando' : ', renunciando') +
+        ' a todos os Sinais e Cerimônias, declarou os trabalhos suspensos no ' + de + 'º Grau e a Loja ' + (volta ? 'reaberta' : 'aberta') + ' no ' + para + 'º Grau' + motivo + '.';
+      if (volta) t = t.replace(/\.$/, ', para a continuidade dos trabalhos.');
+    } else {
+      const quem = grupoGraus(para, de - 1, s);
+      t = h + 'o ' + VM + ' declarou os trabalhos ' + (volta ? 'encerrados' : 'suspensos') + ' no ' + de + 'º Grau e a Loja ' + (volta ? 'reaberta' : 'aberta') + ' no ' + para + 'º Grau' + motivo +
+        (quem ? ', e o Ir∴ 1º Diácono ' + (volta ? 'reconduziu' : 'conduziu') + ' à Sala da Loja os Irmãos ' + quem + ' que aguardavam' : '') + (volta ? ', para a continuidade dos trabalhos.' : '.');
+    }
+    return maiuscula(t);
+  }
 
   function ocorrenciaTexto(o, s) {
     const h = o.hora ? 'Às ' + E.hora(o.hora) + ', ' : '';
@@ -530,9 +620,6 @@
 
     // Separa o que foi tratado em loja, no descanso e depois do descanso
     const ag = s.agenda || [];
-    const itLoja = ag.filter((it) => momentoDe(it) === 'loja');
-    const itDesc = ag.filter((it) => momentoDe(it) === 'descanso');
-    const itApos = ag.filter((it) => momentoDe(it) === 'apos');
 
     // Abertura
     const d = s.data ? E.dataAbertura(s.data) : { inicio: '[data]', ano: '' };
@@ -579,34 +666,75 @@
       parte(b('CORRESPONDÊNCIA, ATOS E DECRETOS:'), n(' ' + t));
     }
 
-    // Desenvolvimento dos trabalhos (em loja) e ocorrências
-    const ordem = (s.ocorrencias || []).slice().sort((x, y) => (x.hora || '99').localeCompare(y.hora || '99'));
-    const desc = ordem.find((o) => o.tipo === 'descanso');
-    const temDescanso = !!(desc || itDesc.length || itApos.length);
-    const retorno = desc && desc.horaFim;
-    // ocorrências depois da volta do descanso entram na parte do descanso
-    const depois = (o) => retorno && o !== desc && o.hora && o.hora >= retorno;
-    const ocsAntes = ordem.filter((o) => !depois(o)).map((o) => ocorrenciaTexto(o, s)).filter(Boolean);
-    const ocsDepois = ordem.filter(depois).map((o) => ocorrenciaTexto(o, s)).filter(Boolean);
-    const narrs = itLoja.map(narrativa).filter(Boolean);
-    let dev = 'Os trabalhos transcorreram com regularidade e harmonia.';
-    if (narrs.length) dev += ' Cumprindo a Agenda do Dia, ' + narrs.map((x, i) => i === 0 ? minuscula(x) : x).join(' ');
-    if (ocsAntes.length) dev += ' ' + ocsAntes.join(' ');
-    if (temDescanso && !desc) dev += ' Por ordem do ' + VM + ', o Ir∴ 2º Vigilante chamou os Irmãos do trabalho para o descanso.';
-    parte(b('DESENVOLVIMENTO DOS TRABALHOS:'), n(' ' + dev));
-
-    // Período de descanso (informal): apresentações, debates, palestras, contas, orientações
-    if (temDescanso) {
-      const nd = itDesc.map(narrativa).filter(Boolean);
-      let t = nd.length ? 'Durante o período de descanso, ' + nd.map((x, i) => i === 0 ? minuscula(x) : x).join(' ') : '';
-      if (desc && desc.resumo) t += (t ? ' ' : '') + maiuscula(ponto(desc.resumo));
-      if (!t) t = 'O período de descanso transcorreu em fraterno convívio entre os Irmãos.';
-      t += ' ' + (retorno ? 'Às ' + E.hora(retorno) + ', os' : 'Em seguida, os') + ' Irmãos foram chamados do descanso para o trabalho, ao som do malhete no Leste.';
-      const na = itApos.map(narrativa).filter(Boolean);
-      if (na.length) t += ' Retomados os trabalhos, ' + na.map((x, i) => i === 0 ? minuscula(x) : x).join(' ');
-      if (ocsDepois.length) t += ' ' + ocsDepois.join(' ');
-      parte(b('PERÍODO DE DESCANSO:'), n(' ' + t));
+    // Desenvolvimento dos trabalhos: segue a ordem da Agenda do Dia, com uma parte para cada
+    // mudança de grau, cada período de descanso e cada retomada dos trabalhos
+    const eventos = fluxo(s);
+    const nDesc = eventos.filter((e) => e.tipo === 'descanso').length;
+    const ligadas = eventos.map((e) => e.oc).filter(Boolean);
+    const blocos = [];
+    const novoBloco = (titulo, tipoB, limite, prefixo) => { const bl = { titulo, tipo: tipoB, limite: limite || '', prefixo: prefixo || '', abre: [], narrs: [], ocs: [], fecho: [] }; blocos.push(bl); return bl; };
+    let atual = novoBloco('DESENVOLVIMENTO DOS TRABALHOS:', 'dev', '', 'Cumprindo a Agenda do Dia, ');
+    atual.abre.push('Os trabalhos transcorreram com regularidade e harmonia.');
+    let abGrau = null, dadosDesc = null, kDesc = 0;
+    eventos.forEach((e) => {
+      if (e.tipo === 'item') { const t = narrativaItem(e.it); if (t) atual.narrs.push(t); return; }
+      if (e.tipo === 'grau') {
+        if (e.volta) {
+          atual.fecho.push(transicaoGrau(e.de, e.para, abGrau || {}, true, s));
+          atual = novoBloco('CONTINUAÇÃO DOS TRABALHOS NO ' + e.para + 'º GRAU:', 'cont', (abGrau || {}).horaFim);
+          abGrau = null;
+        } else {
+          const dd = dadosEvento(e);
+          atual = novoBloco('TRABALHOS NO ' + e.para + 'º GRAU:', 'grau', dd.hora);
+          atual.abre.push(transicaoGrau(e.de, e.para, dd, false, s));
+          abGrau = dd;
+        }
+        return;
+      }
+      if (e.tipo === 'descanso') {
+        dadosDesc = dadosEvento(e);
+        atual.fecho.push(ocorrenciaTexto({ tipo: 'descanso', hora: dadosDesc.hora, motivo: dadosDesc.motivo }, s));
+        kDesc++;
+        atual = novoBloco((nDesc > 1 ? kDesc + 'º ' : '') + 'PERÍODO DE DESCANSO:', 'desc', dadosDesc.horaFim, 'Durante o período de descanso, ');
+        return;
+      }
+      if (e.tipo === 'fimDescanso') {
+        const dd = dadosDesc || {};
+        if (dd.resumo) atual.narrs.push(maiuscula(ponto(dd.resumo)));
+        if (!atual.narrs.length) atual.abre.push('O período de descanso transcorreu em fraterno convívio entre os Irmãos.');
+        atual.fecho.push((dd.horaFim ? 'Às ' + E.hora(dd.horaFim) + ', os' : 'Em seguida, os') + ' Irmãos foram chamados do descanso para o trabalho, ao som do malhete no Leste.');
+        atual = novoBloco('CONTINUAÇÃO DOS TRABALHOS:', 'cont', dd.horaFim, 'Retomados os trabalhos, ');
+      }
+    });
+    // demais ocorrências: na parte em que aconteceram (pelo horário) ou no desenvolvimento
+    const ordem = (s.ocorrencias || []).filter((o) => o.tipo !== 'descanso' && !ligadas.includes(o)).slice().sort((x, y) => (x.hora || '99').localeCompare(y.hora || '99'));
+    ordem.forEach((o) => {
+      const t = ocorrenciaTexto(o, s); if (!t) return;
+      let alvo = blocos[0];
+      if (o.hora) blocos.forEach((bl) => { if (bl.limite && bl.limite <= o.hora) alvo = bl; });
+      alvo.ocs.push(t);
+    });
+    // a Loja mudou de grau logo no início: o desenvolvimento começa já no novo grau
+    if (blocos.length > 1 && !blocos[0].narrs.length && !blocos[0].ocs.length && !blocos[0].fecho.length && blocos[1].tipo === 'grau') {
+      blocos[1].titulo = blocos[1].titulo.replace('TRABALHOS NO', 'DESENVOLVIMENTO DOS TRABALHOS NO');
+      blocos[1].abre.unshift(blocos[0].abre[0]);
+      blocos.shift();
     }
+    // volta do descanso seguida logo de mudança de grau: um só parágrafo, já no novo grau
+    for (let i = blocos.length - 2; i >= 1; i--) {
+      const bl = blocos[i], prox = blocos[i + 1];
+      if (bl.tipo === 'cont' && !bl.abre.length && !bl.narrs.length && !bl.ocs.length && bl.fecho.length && prox.tipo === 'cont') {
+        const f = bl.fecho.map((x, j) => (j === 0 && bl.prefixo ? bl.prefixo + minuscula(x.replace(/^Concluída essa parte, /, '')) : x));
+        prox.abre = f.concat(prox.abre); prox.limite = bl.limite || prox.limite; blocos.splice(i, 1);
+      }
+    }
+    blocos.forEach((bl, idx) => {
+      if (idx > 0 && !bl.abre.length && !bl.narrs.length && !bl.ocs.length && !bl.fecho.length) return;
+      const narr = bl.narrs.map((x, i) => (i === 0 && bl.prefixo ? minuscula(x) : x));
+      const corpo = bl.narrs.length ? [bl.prefixo + narr.join(' ')] : [];
+      const txt = [].concat(bl.abre, corpo, bl.ocs, bl.fecho).filter(Boolean).join(' ');
+      parte(b(bl.titulo), n(' ' + maiuscula(txt)));
+    });
 
     // Presença
     const pres = contarPresenca(s);
@@ -624,14 +752,14 @@
     // Doença e Aflição
     const nada = 'Consultados o Ir∴ 1º Vigilante, no Oeste, o Ir∴ 2º Vigilante, no Sul, e os Irmãos presentes, nada houve a relatar.';
     const da = (s.doenca || []).filter((x) => (x.quem && x.quem.nome) || x.porQuem);
-    parte(b('DOENÇA E AFLIÇÃO:'), n(' ' + (da.length ? da.map((x) => {
+    if (!s.puloDoenca) parte(b('DOENÇA E AFLIÇÃO:'), n(' ' + (da.length ? da.map((x) => {
       const quem = x.quem && x.quem.nome ? 'o ' + pessoa(x.quem) : '';
       return maiuscula((quem ? quem + ' pediu' : 'foram pedidas') + ' as orações e a solidariedade dos Irmãos ' + semPonto(x.porQuem) + (x.detalhe ? ', ' + semPonto(x.detalhe) : '') + '.');
     }).join(' ') : nada)));
 
     // Boas Novas
     const bn = (s.boasNovas || []).filter((x) => x.texto && x.texto.trim());
-    parte(b('BOAS NOVAS:'), n(' ' + (bn.length ? bn.map((x) => (x.quem && x.quem.nome
+    if (!s.puloBoasNovas) parte(b('BOAS NOVAS:'), n(' ' + (bn.length ? bn.map((x) => (x.quem && x.quem.nome
       ? 'O ' + pessoa(x.quem) + ' compartilhou com a Loja ' + ponto(x.texto)
       : 'Foi compartilhada com a Loja a boa nova d' + (/^[oa]s? /.test(x.texto.trim()) ? '' : 'e ') + ponto(x.texto))).join(' ') : nada)));
 
@@ -639,7 +767,8 @@
     const pa = (s.palavraAberta || []).filter((x) => x.quem && x.quem.nome && x.texto);
     const aus = nomes(s.ausencias || []);
     let tc = 'Consultados o Ir∴ 1º Vigilante, no Oeste, o Ir∴ 2º Vigilante, no Sul, e os Irmãos presentes sobre assuntos a trazer perante a Loja antes do fechamento, ';
-    tc += pa.length
+    if (s.palavraNegada) tc = 'O ' + VM + ' informou que, ' + semPonto(s.palavraMotivo || 'pelo avançar da hora') + ', não seria concedida a palavra nesta sessão' + (s.palavraNoAgape !== false ? ', ficando facultada aos Irmãos durante o ágape.' : '.');
+    else tc += pa.length
       ? (pa.length > 1 ? 'houve as seguintes manifestações: ' : 'houve a seguinte manifestação: ') + pa.map((x, i) => (i + 1) + ') o ' + pessoa(x.quem) + (x.quem.loja ? ', da ' + semPonto(x.quem.loja) + ',' : '') + ' ' + semPonto(x.texto)).join('; ') + '.'
       : 'não houve manifestações.';
     if (aus.length) tc += ' ' + (aus.length > 1 ? 'Foram justificadas as ausências dos Irmãos ' + lista(semIr(s.ausencias)) : 'Foi justificada a ausência do ' + aus[0]) + '.';
@@ -729,7 +858,7 @@
     });
     ['vm', 'v1', 'v2', 'secretario'].forEach((k) => { if (!s[k] || !s[k].nome) av.push('Falta o nome do ' + { vm: 'Venerável Mestre (Estação do Leste)', v1: '1º Vigilante (Estação do Oeste)', v2: '2º Vigilante (Estação do Sul)', secretario: 'Secretário' }[k] + '.'); });
     if (!(s.agenda || []).length) av.push('A Agenda do Dia está vazia.');
-    if ((s.agenda || []).some((it) => momentoDe(it) !== 'loja') && !(s.ocorrencias || []).some((o) => o.tipo === 'descanso')) av.push('Há assunto tratado no descanso, mas falta registrar em Ocorrências a chamada para o descanso, com os horários.');
+    fluxo(s).filter((e) => e.tipo === 'grau' && !e.volta && !e.oc && !(e.it && e.it.mudanca && e.it.mudanca.hora)).length ? av.push('A Agenda tem assunto de outro grau: a ata registra a mudança de grau. Se quiser, informe os horários em Ocorrências.') : null;
     if (!contarPresenca(s).total) av.push('Nenhum Irmão do quadro foi marcado como presente.');
     if ((s.agenda || []).some((it) => it.tipo === 'cerimonia' && ['Iniciação', 'Passagem', 'Elevação'].includes(it.cerimonia || 'Iniciação')) && (s.tipoSessao || 'Ordinária') !== 'Magna') av.push('Há Cerimônia de Iniciação, Passagem ou Elevação na agenda: o tipo de sessão não deveria ser “Sessão Magna”?');
     const anoDe = (x) => String(x.data || '').slice(0, 4);
@@ -768,5 +897,5 @@
     return out;
   }
 
-  window.Frases = { naAgenda, funcaoSecretario, MOMENTOS, MOMENTO_PADRAO, NATUREZA_ORIENT, momentoDe, GRAUS, GRAU_SESSAO, TIPOS_SESSAO, TIPOS_AGENDA, TIPOS_OCORRENCIA, INSTRUCOES_AM, CERIMONIAS, ATALHOS, gerar, verificar, pendencias, agendaTexto, pessoa, contarPresenca, lista };
+  window.Frases = { fluxo, grauProprio, dadosEvento, NUM_GRAU, naAgenda, funcaoSecretario, MOMENTOS, MOMENTO_PADRAO, NATUREZA_ORIENT, momentoDe, GRAUS, GRAU_SESSAO, TIPOS_SESSAO, TIPOS_AGENDA, TIPOS_OCORRENCIA, INSTRUCOES_AM, CERIMONIAS, ATALHOS, gerar, verificar, pendencias, agendaTexto, pessoa, contarPresenca, lista };
 })();
