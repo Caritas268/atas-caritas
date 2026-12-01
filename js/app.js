@@ -1001,7 +1001,7 @@
 
   async function gerarBlob(s) {
     const ata = gerarAta(s);
-    return Word.gerarDocx(ata, 'modelo-ata.docx');
+    return Word.gerarDocx(ata, 'modelo-ata.docx?v=2.9.3');
   }
   async function baixarWord(s) {
     try {
@@ -1392,7 +1392,7 @@
       marcar(c, 'aberturaRitual', 'Registrar as formalidades de abertura (Loja coberta e Palavra recebida pelos Diáconos)', { salvar: salvarConfigDepois, padraoVerdadeiro: true }),
       marcar(c, 'fechamentoRitual', 'Registrar o fechamento completo (“assim permanecendo até a próxima sessão ordinária…”)', { salvar: salvarConfigDepois, padraoVerdadeiro: true }),
       marcar(c, 'abrevPontos', 'Usar os três pontos nas abreviações (V∴M∴, Ir∴). Desmarque para o estilo do Ritual do York: VM, Ir., MM', { salvar: salvarConfigDepois, padraoVerdadeiro: true }),
-      h('p', { class: 'ajuda versao' }, 'Sistema de Atas Cáritas 268 · versão 2.9.2 (Rito de York)')
+      h('p', { class: 'ajuda versao' }, 'Sistema de Atas Cáritas 268 · versão 2.9.3 (Rito de York)')
     );
   }
 
